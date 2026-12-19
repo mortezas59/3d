@@ -5,62 +5,118 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.util.Log
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.content.FileProvider
+import androidx.webkit.WebViewAssetLoader
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 
-private const val ASSET_HOST = "appassets.local"
+private const val TAG_WEB = "Mockup3DWeb"
+private const val TAG_BRIDGE = "Mockup3DBridge"
 
 /**
- * Serves offline bundled assets (HTML, JS ES modules, TTF fonts, HarfBuzz WASM)
- * from https://appassets.local/ so WebAssembly, ES modules, and IndexedDB work offline!
+ * Official AndroidX WebViewAssetLoader serving bundled offline assets from
+ * https://appassets.androidplatform.net/assets/ with guaranteed exact MIME types
+ * for ES modules (.js), HarfBuzz WebAssembly (.wasm), and TTF/OTF fonts.
  */
-class OfflineAssetsWebViewClient(private val context: Context) : WebViewClient() {
+class OfflineAssetsWebViewClient(
+    private val context: Context,
+    private val onLoadError: (String) -> Unit
+) : WebViewClient() {
+
+    private val delegateHandler = WebViewAssetLoader.AssetsPathHandler(context)
+
+    private val assetLoader: WebViewAssetLoader = WebViewAssetLoader.Builder()
+        .setDomain("appassets.androidplatform.net")
+        .addPathHandler("/assets/") { path ->
+            val cleanPath = path.trimStart('/').ifEmpty { "index.html" }
+            val response = try {
+                val stream = context.assets.open(cleanPath)
+                val mime = guessMimeType(cleanPath)
+                val encoding = if (
+                    mime.startsWith("text/") ||
+                    mime == "application/javascript" ||
+                    mime == "application/json"
+                ) "UTF-8" else null
+                WebResourceResponse(
+                    mime,
+                    encoding,
+                    200,
+                    "OK",
+                    mapOf(
+                        "Access-Control-Allow-Origin" to "*",
+                        "Cache-Control" to "no-cache"
+                    ),
+                    stream
+                )
+            } catch (e: Exception) {
+                Log.w(TAG_WEB, "Asset open fallback for '$cleanPath': ${e.message}")
+                delegateHandler.handle(cleanPath)
+            }
+            response
+        }
+        .build()
+
     override fun shouldInterceptRequest(
         view: WebView?,
         request: WebResourceRequest?
     ): WebResourceResponse? {
         val uri = request?.url ?: return null
-        if (uri.host != ASSET_HOST) {
-            return super.shouldInterceptRequest(view, request)
+        return assetLoader.shouldInterceptRequest(uri)
+    }
+
+    override fun onReceivedError(
+        view: WebView?,
+        request: WebResourceRequest?,
+        error: WebResourceError?
+    ) {
+        super.onReceivedError(view, request, error)
+        val url = request?.url?.toString().orEmpty()
+        val desc = error?.description?.toString().orEmpty()
+        Log.e(TAG_WEB, "onReceivedError url=$url code=${error?.errorCode} desc=$desc")
+        if (request?.isForMainFrame == true) {
+            onLoadError("خطا در بارگذاری صفحه ($desc)")
         }
-        val rawPath = uri.path?.trimStart('/').orEmpty()
-        val assetPath = if (rawPath.isEmpty()) "index.html" else rawPath
-        return try {
-            val stream = context.assets.open(assetPath)
-            val mime = guessMimeType(assetPath)
-            val encoding = if (mime.startsWith("text/") || mime == "application/javascript" || mime == "application/json") {
-                "UTF-8"
-            } else {
-                null
-            }
-            WebResourceResponse(mime, encoding, 200, "OK", mapOf(
-                "Access-Control-Allow-Origin" to "*",
-                "Cache-Control" to "no-cache"
-            ), stream)
-        } catch (_: Exception) {
-            null
+    }
+
+    override fun onReceivedHttpError(
+        view: WebView?,
+        request: WebResourceRequest?,
+        errorResponse: WebResourceResponse?
+    ) {
+        super.onReceivedHttpError(view, request, errorResponse)
+        val url = request?.url?.toString().orEmpty()
+        val code = errorResponse?.statusCode ?: 0
+        Log.e(TAG_WEB, "onReceivedHttpError url=$url status=$code")
+        if (request?.isForMainFrame == true && code >= 400) {
+            onLoadError("خطای HTTP ($code) در بارگذاری فایل‌ها")
         }
+    }
+
+    override fun onPageFinished(view: WebView?, url: String?) {
+        super.onPageFinished(view, url)
+        Log.i(TAG_WEB, "onPageFinished: $url")
     }
 
     private fun guessMimeType(path: String): String = when {
         path.endsWith(".html", true) -> "text/html"
-        path.endsWith(".js", true) -> "application/javascript"
-        path.endsWith(".mjs", true) -> "application/javascript"
+        path.endsWith(".js", true) || path.endsWith(".mjs", true) -> "application/javascript"
         path.endsWith(".wasm", true) -> "application/wasm"
         path.endsWith(".css", true) -> "text/css"
         path.endsWith(".ttf", true) -> "font/ttf"
@@ -72,7 +128,7 @@ class OfflineAssetsWebViewClient(private val context: Context) : WebViewClient()
     }
 
     companion object {
-        const val START_URL = "https://$ASSET_HOST/index.html"
+        const val START_URL = "https://appassets.androidplatform.net/assets/index.html"
     }
 }
 
@@ -81,8 +137,21 @@ class StudioJsBridge(
     private val onStateParsed: (StudioUiState) -> Unit,
     private val onEyedropperColor: (String) -> Unit,
     private val onExportFinished: (Boolean, String) -> Unit,
-    private val onFontImportResult: (Boolean, String) -> Unit
+    private val onFontImportResult: (Boolean, String) -> Unit,
+    private val onFatalEngineError: (String) -> Unit
 ) {
+    private val exportBuffer = StringBuilder()
+    private var exportFormat = "png"
+    private var exportWidth = 3000
+    private var exportHeight = 3000
+    private var exportShareAfter = false
+
+    @JavascriptInterface
+    fun onFatalError(message: String) {
+        Log.e(TAG_BRIDGE, "FATAL_ENGINE_ERROR: $message")
+        onFatalEngineError(message)
+    }
+
     @JavascriptInterface
     fun onStateChanged(jsonStr: String) {
         try {
@@ -189,7 +258,8 @@ class StudioJsBridge(
                     favorites = favs
                 )
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG_BRIDGE, "onStateChanged parse failed: ${e.message}", e)
         }
     }
 
@@ -205,16 +275,64 @@ class StudioJsBridge(
             if (o.optBoolean("ok", false)) {
                 onFontImportResult(true, "فونت «${o.optString("name")}» اضافه و ذخیره شد")
             } else {
+                Log.e(TAG_BRIDGE, "Font import failed: ${o.optString("error")}")
                 onFontImportResult(false, "خطا در خواندن فایل فونت")
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG_BRIDGE, "onFontImported parse error", e)
             onFontImportResult(false, "فرمت فونت پشتیبانی نمی‌شود")
         }
     }
 
     @JavascriptInterface
     fun onExportError(msg: String) {
+        Log.e(TAG_BRIDGE, "Export error: $msg")
         onExportFinished(false, "خطا در خروجی: $msg")
+    }
+
+    // Chunked export receiver (handles large 3000px PNG/JPG reliably across Android WebView binder)
+    @JavascriptInterface
+    fun beginExport(format: String, width: Int, height: Int, shareAfter: Boolean) {
+        synchronized(exportBuffer) {
+            exportBuffer.setLength(0)
+            exportFormat = if (format.equals("jpg", true)) "jpg" else "png"
+            exportWidth = width
+            exportHeight = height
+            exportShareAfter = shareAfter
+        }
+        Log.i(TAG_BRIDGE, "beginExport ${width}x${height} $format share=$shareAfter")
+    }
+
+    @JavascriptInterface
+    fun appendExportChunk(chunk: String) {
+        synchronized(exportBuffer) {
+            exportBuffer.append(chunk)
+        }
+    }
+
+    @JavascriptInterface
+    fun cancelExport() {
+        synchronized(exportBuffer) {
+            exportBuffer.setLength(0)
+        }
+    }
+
+    @JavascriptInterface
+    fun finishExport() {
+        val base64Str: String
+        val format: String
+        val width: Int
+        val height: Int
+        val shareAfter: Boolean
+        synchronized(exportBuffer) {
+            base64Str = exportBuffer.toString()
+            exportBuffer.setLength(0)
+            format = exportFormat
+            width = exportWidth
+            height = exportHeight
+            shareAfter = exportShareAfter
+        }
+        processExportBase64(base64Str, format, width, height, shareAfter)
     }
 
     @JavascriptInterface
@@ -226,13 +344,31 @@ class StudioJsBridge(
             val width = o.optInt("width", 3000)
             val height = o.optInt("height", 3000)
             val shareAfter = o.optBoolean("shareAfter", false)
-
             val commaIdx = dataUrl.indexOf(',')
             if (commaIdx == -1) {
                 onExportFinished(false, "داده تصویر نامعتبر است")
                 return
             }
-            val bytes = Base64.decode(dataUrl.substring(commaIdx + 1), Base64.DEFAULT)
+            processExportBase64(dataUrl.substring(commaIdx + 1), format, width, height, shareAfter)
+        } catch (e: Exception) {
+            Log.e(TAG_BRIDGE, "onExportReady failed", e)
+            onExportFinished(false, "ذخیره تصویر ناموفق بود: ${e.message}")
+        }
+    }
+
+    private fun processExportBase64(
+        base64Data: String,
+        format: String,
+        width: Int,
+        height: Int,
+        shareAfter: Boolean
+    ) {
+        try {
+            if (base64Data.isEmpty()) {
+                onExportFinished(false, "داده تصویر خالی است")
+                return
+            }
+            val bytes = Base64.decode(base64Data, Base64.DEFAULT)
             val ext = if (format == "jpg") "jpg" else "png"
             val mime = if (format == "jpg") "image/jpeg" else "image/png"
             val fileName = "3D_Mockup_${width}x${height}_${System.currentTimeMillis()}.$ext"
@@ -261,11 +397,13 @@ class StudioJsBridge(
                 onExportFinished(true, "تصویر ${width}×${height} در گالری (Pictures/3D Mockup) ذخیره شد")
             }
         } catch (e: Exception) {
+            Log.e(TAG_BRIDGE, "processExportBase64 failed", e)
             onExportFinished(false, "ذخیره تصویر ناموفق بود: ${e.message}")
         }
     }
 
     private fun saveToMediaStore(bytes: ByteArray, fileName: String, mime: String) {
+        val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Images.Media.MIME_TYPE, mime)
@@ -274,14 +412,24 @@ class StudioJsBridge(
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
         }
-        val resolver = context.contentResolver
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-            ?: throw IllegalStateException("MediaStore insert returned null")
-        resolver.openOutputStream(uri)?.use { it.write(bytes) }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            values.clear()
-            values.put(MediaStore.Images.Media.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
+            ?: throw IllegalStateException("خطا در ایجاد رکورد MediaStore")
+        try {
+            resolver.openOutputStream(uri)?.use { out ->
+                out.write(bytes)
+                out.flush()
+            } ?: throw IllegalStateException("خطا در باز کردن مسیر ذخیره گالری")
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val publish = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                resolver.update(uri, publish, null, null)
+            } else {
+                MediaScannerConnection.scanFile(context, arrayOf(uri.path), arrayOf(mime), null)
+            }
+            Log.i(TAG_BRIDGE, "Saved to MediaStore: $uri (${bytes.size} bytes)")
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
         }
     }
 }

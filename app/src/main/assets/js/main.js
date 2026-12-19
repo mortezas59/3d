@@ -68,7 +68,7 @@ function notifyAndroid(method, payload) {
       window.AndroidBridge[method](typeof payload === 'string' ? payload : JSON.stringify(payload));
     }
   } catch (e) {
-    console.warn('AndroidBridge error:', e);
+    console.warn('AndroidBridge error:', method, e);
   }
 }
 
@@ -106,9 +106,13 @@ function getSelectedLayer() {
 
 // Public API invoked from Kotlin WebView.evaluateJavascript(...)
 window.MockupAPI = {
+  isReady() {
+    return Boolean(window.__engineReady && engine && shaper);
+  },
+
   loadShowcase(sceneKey) {
     const sc = SHOWCASE_SCENES[sceneKey];
-    if (!sc) return;
+    if (!sc || !engine) return;
     state.layers = JSON.parse(JSON.stringify(sc.layers));
     state.selectedLayerId = state.layers[0]?.id || null;
     state.activePresetId = sc.presetId;
@@ -131,6 +135,7 @@ window.MockupAPI = {
   },
 
   addTextLayer(text) {
+    if (!engine) return;
     const id = 'txt_' + Date.now();
     const baseStyle = STYLE_PRESETS[state.activePresetId] || STYLE_PRESETS.black_cream;
     const offsetZ = (state.layers.length % 4) * 0.55 - 0.3;
@@ -159,6 +164,7 @@ window.MockupAPI = {
   },
 
   addStickerLayer(dataUrl) {
+    if (!engine) return;
     const id = 'stk_' + Date.now();
     const baseStyle = STYLE_PRESETS[state.activePresetId] || STYLE_PRESETS.black_cream;
     const layer = {
@@ -221,8 +227,14 @@ window.MockupAPI = {
   },
 
   updateSelectedLayer(patch, commitHistory = true) {
-    const l = getSelectedLayer();
-    if (!l) return;
+    if (!engine) return;
+    let l = getSelectedLayer();
+    if (!l) {
+      if (patch && typeof patch.text === 'string') {
+        this.addTextLayer(patch.text);
+      }
+      return;
+    }
     Object.assign(l, patch);
     if (commitHistory) pushHistory();
     engine.syncLayers(state.layers, state.selectedLayerId);
@@ -230,6 +242,7 @@ window.MockupAPI = {
   },
 
   applyStylePreset(presetId, applyBg = true) {
+    if (!engine) return;
     const p = STYLE_PRESETS[presetId] || favorites.find(f => f.id === presetId)?.style;
     if (!p) return;
     state.activePresetId = presetId;
@@ -253,6 +266,7 @@ window.MockupAPI = {
   },
 
   applyStyleToAll(presetId) {
+    if (!engine) return;
     const p = STYLE_PRESETS[presetId] || favorites.find(f => f.id === presetId)?.style;
     if (!p) return;
     state.activePresetId = presetId;
@@ -300,6 +314,7 @@ window.MockupAPI = {
   },
 
   setBackground(bgPatch, commitHistory = true) {
+    if (!engine) return;
     state.bg = { ...state.bg, ...bgPatch };
     if (commitHistory) pushHistory();
     engine.setBackground(state.bg);
@@ -307,18 +322,21 @@ window.MockupAPI = {
   },
 
   setLight(lightPatch) {
+    if (!engine) return;
     state.light = { ...state.light, ...lightPatch };
     engine.setLight(state.light.azimuth, state.light.elevation, state.light.intensity);
     notifyAndroidState();
   },
 
   setCameraPreset(presetId) {
+    if (!engine) return;
     state.camera.preset = presetId;
     engine.setCameraPreset(presetId);
     notifyAndroidState();
   },
 
   setCameraParams(params) {
+    if (!engine) return;
     if (params.tiltDeg !== undefined) state.camera.tilt = params.tiltDeg;
     if (params.yawDeg !== undefined) state.camera.yaw = params.yawDeg;
     if (params.fov !== undefined) state.camera.fov = params.fov;
@@ -328,6 +346,7 @@ window.MockupAPI = {
   },
 
   setInteractionMode(mode) {
+    if (!engine) return;
     state.interactionMode = mode;
     engine.setInteractionMode(mode);
     notifyAndroidState();
@@ -347,6 +366,7 @@ window.MockupAPI = {
       renderAll();
       notifyAndroid('onFontImported', { id, name, ok: true });
     } catch (e) {
+      console.error('Font import error:', e);
       notifyAndroid('onFontImported', { ok: false, error: String(e) });
     }
   },
@@ -361,47 +381,93 @@ window.MockupAPI = {
   },
 
   undo() {
-    if (historyIndex <= 0) return;
+    if (!engine || historyIndex <= 0) return;
     historyIndex--;
     state = JSON.parse(JSON.stringify(history[historyIndex]));
     renderAll();
   },
 
   redo() {
-    if (historyIndex >= history.length - 1) return;
+    if (!engine || historyIndex >= history.length - 1) return;
     historyIndex++;
     state = JSON.parse(JSON.stringify(history[historyIndex]));
     renderAll();
   },
 
+  // Chunked high-res export to avoid Android JavascriptInterface string size limits on 3000px PNG/JPG
   async exportHighRes(width, height, format, transparent, shareAfter) {
     try {
+      if (!engine) throw new Error('موتور سه‌بعدی هنوز آماده نیست');
       const dataUrl = await engine.exportImage({ width, height, format, transparent });
-      notifyAndroid('onExportReady', JSON.stringify({
-        dataUrl,
-        format,
-        width,
-        height,
-        shareAfter: Boolean(shareAfter)
-      }));
+      const commaIdx = dataUrl.indexOf(',');
+      const b64 = commaIdx >= 0 ? dataUrl.substring(commaIdx + 1) : dataUrl;
+
+      if (window.AndroidBridge && typeof window.AndroidBridge.beginExport === 'function') {
+        const CHUNK_SIZE = 200000;
+        window.AndroidBridge.beginExport(format, width, height, Boolean(shareAfter));
+        for (let i = 0; i < b64.length; i += CHUNK_SIZE) {
+          window.AndroidBridge.appendExportChunk(b64.substring(i, i + CHUNK_SIZE));
+        }
+        window.AndroidBridge.finishExport();
+      } else {
+        notifyAndroid('onExportReady', JSON.stringify({
+          dataUrl,
+          format,
+          width,
+          height,
+          shareAfter: Boolean(shareAfter)
+        }));
+      }
     } catch (e) {
-      notifyAndroid('onExportError', String(e));
+      console.error('Export error:', e);
+      try { window.AndroidBridge?.cancelExport?.(); } catch (_) {}
+      notifyAndroid('onExportError', String(e && e.message ? e.message : e));
     }
   }
 };
 
+function setBootStatus(msg) {
+  const txt = document.getElementById('boot-text');
+  if (txt) txt.textContent = msg;
+}
+
 async function boot() {
+  window.__engineReady = false;
   const bootOverlay = document.getElementById('boot-overlay');
+  let stage = 'init';
   try {
+    stage = 'check_libs';
+    if (!window.opentype || typeof window.opentype.parse !== 'function') {
+      throw new Error('کتابخانه opentype.js بارگذاری نشد');
+    }
+    if (typeof window.hbjs !== 'function') {
+      throw new Error('کتابخانه hbjs.js بارگذاری نشد');
+    }
+
+    stage = 'harfbuzz_wasm';
+    setBootStatus('در حال بارگذاری HarfBuzz WASM...');
+    console.log('BOOT: init HarfBuzz WASM');
     shaper = new FontShaper();
     await shaper.init();
 
-    // Load bundled offline Persian + Serif TTF fonts
-    await Promise.all(BUNDLED_FONTS.map(f =>
-      shaper.registerFontFromUrl(f.id, f.name, f.url, false).catch(err => console.warn('Font load skip:', f.id, err))
+    stage = 'fonts';
+    setBootStatus('در حال بارگذاری فونت‌های فارسی...');
+    console.log('BOOT: loading bundled fonts');
+    const fontResults = await Promise.all(BUNDLED_FONTS.map(f =>
+      shaper.registerFontFromUrl(f.id, f.name, f.url, false)
+        .then(() => ({ id: f.id, ok: true }))
+        .catch(err => {
+          console.warn('Font load skip:', f.id, err);
+          return { id: f.id, ok: false, err: String(err) };
+        })
     ));
+    const loadedCount = fontResults.filter(r => r.ok).length;
+    console.log('BOOT: fonts loaded:', loadedCount, '/', BUNDLED_FONTS.length);
+    if (loadedCount === 0) {
+      throw new Error('هیچ فونتی از assets/fonts/ بارگذاری نشد');
+    }
 
-    // Restore user-imported fonts persisted in IndexedDB
+    stage = 'indexeddb';
     try {
       const savedFonts = await getAllCustomFonts();
       for (const sf of savedFonts) {
@@ -416,7 +482,12 @@ async function boot() {
       console.warn('IndexedDB unavailable:', e);
     }
 
+    stage = 'webgl_engine';
+    setBootStatus('در حال ساخت صحنه سه‌بعدی...');
+    console.log('BOOT: creating Mockup3DEngine');
     const canvas = document.getElementById('gl-canvas');
+    if (!canvas) throw new Error('عنصر canvas پیدا نشد');
+
     engine = new Mockup3DEngine(canvas, shaper, {
       onSelectLayer: (id) => {
         state.selectedLayerId = id;
@@ -444,14 +515,18 @@ async function boot() {
       }
     });
 
-    // Launch with the iconic "I ♥ 3D" cream studio preset (matching reference image 2!)
+    stage = 'showcase';
+    console.log('BOOT: loading default showcase I ♥ 3D');
     window.MockupAPI.loadShowcase('i_love_3d');
-  } catch (err) {
-    console.error('Boot error:', err);
-    const txt = document.getElementById('boot-text');
-    if (txt) txt.textContent = 'خطا در راه‌اندازی موتور: ' + err.message;
-  } finally {
+    window.__engineReady = true;
+    console.log('BOOT: READY');
     if (bootOverlay) bootOverlay.classList.add('hidden');
+  } catch (err) {
+    console.error('BOOT_FAILED at stage [' + stage + ']:', err);
+    const detail = '[' + stage + '] ' + (err && (err.stack || err.message) ? (err.stack || err.message) : String(err));
+    if (typeof window.__showEngineError === 'function') {
+      window.__showEngineError('خطا در راه‌اندازی موتور سه‌بعدی', detail);
+    }
   }
 }
 

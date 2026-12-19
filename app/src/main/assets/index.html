@@ -12,7 +12,7 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #efe7d9;
+      background: #efe7d8;
       touch-action: none;
       font-family: sans-serif;
     }
@@ -68,6 +68,8 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
+      padding: 24px;
+      text-align: center;
       background: linear-gradient(155deg, #faf6ee 0%, #e9decb 100%);
       color: #1d1a16;
       transition: opacity 280ms ease;
@@ -75,6 +77,11 @@
     #boot-overlay.hidden {
       opacity: 0;
       pointer-events: none;
+    }
+    #boot-overlay.error {
+      background: #1b1716;
+      color: #f6ede4;
+      pointer-events: auto;
     }
     .spinner {
       width: 34px;
@@ -85,9 +92,69 @@
       animation: spin 0.75s linear infinite;
       margin-bottom: 12px;
     }
+    #boot-overlay.error .spinner { display: none; }
     @keyframes spin { to { transform: rotate(360deg); } }
-    #boot-text { font-size: 13px; font-weight: 600; opacity: 0.8; }
+    #boot-text { font-size: 14px; font-weight: 700; line-height: 1.6; }
+    #boot-detail {
+      margin-top: 10px;
+      max-width: 92%;
+      font-size: 11px;
+      line-height: 1.5;
+      color: #ffb4ab;
+      direction: ltr;
+      text-align: left;
+      word-break: break-word;
+      background: rgba(255,255,255,0.06);
+      padding: 10px 12px;
+      border-radius: 10px;
+      display: none;
+    }
+    #boot-overlay.error #boot-detail { display: block; }
+    #retry-btn {
+      margin-top: 14px;
+      padding: 10px 22px;
+      border: none;
+      border-radius: 12px;
+      background: #e8d5b5;
+      color: #111114;
+      font-size: 13px;
+      font-weight: 700;
+      display: none;
+    }
+    #boot-overlay.error #retry-btn { display: inline-block; }
   </style>
+  <script>
+    window.__showEngineError = function(title, detail) {
+      var overlay = document.getElementById('boot-overlay');
+      var txt = document.getElementById('boot-text');
+      var det = document.getElementById('boot-detail');
+      if (overlay) {
+        overlay.classList.remove('hidden');
+        overlay.classList.add('error');
+      }
+      if (txt) txt.textContent = title || 'خطا در راه‌اندازی موتور سه‌بعدی';
+      if (det) det.textContent = String(detail || 'Unknown error');
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.onFatalError === 'function') {
+          window.AndroidBridge.onFatalError((title || 'Engine error') + ': ' + String(detail || ''));
+        }
+      } catch (_) {}
+    };
+    window.addEventListener('error', function(e) {
+      var msg = (e && (e.message || (e.target && e.target.src ? 'Script load failed: ' + e.target.src : ''))) || 'Script error';
+      console.error('WINDOW_ERROR:', msg, e && e.filename, e && e.lineno);
+      if (!window.__engineReady) {
+        window.__showEngineError('خطا در بارگذاری موتور سه‌بعدی', msg + (e && e.filename ? ' @ ' + e.filename + ':' + e.lineno : ''));
+      }
+    }, true);
+    window.addEventListener('unhandledrejection', function(e) {
+      var reason = e && e.reason ? (e.reason.stack || e.reason.message || String(e.reason)) : 'Unhandled rejection';
+      console.error('UNHANDLED_REJECTION:', reason);
+      if (!window.__engineReady) {
+        window.__showEngineError('خطا در اجرای موتور سه‌بعدی', reason);
+      }
+    });
+  </script>
 </head>
 <body>
   <div id="checker-bg"></div>
@@ -97,10 +164,12 @@
   <div id="boot-overlay">
     <div class="spinner"></div>
     <div id="boot-text">در حال آماده‌سازی موتور سه‌بعدی...</div>
+    <div id="boot-detail"></div>
+    <button id="retry-btn" onclick="location.reload()">تلاش مجدد</button>
   </div>
 
-  <script src="./vendor/opentype.min.js"></script>
-  <script src="./vendor/hbjs.js"></script>
-  <script type="module" src="./js/main.js"></script>
+  <script src="./vendor/opentype.min.js" onerror="window.__showEngineError('خطا در بارگذاری opentype.js','./vendor/opentype.min.js')"></script>
+  <script src="./vendor/hbjs.js" onerror="window.__showEngineError('خطا در بارگذاری hbjs.js','./vendor/hbjs.js')"></script>
+  <script type="module" src="./js/main.js" onerror="window.__showEngineError('خطا در بارگذاری main.js','./js/main.js')"></script>
 </body>
 </html>

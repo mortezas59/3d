@@ -3,7 +3,11 @@ package com.example
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.util.Log
+import android.view.View
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -13,6 +17,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,7 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -42,6 +46,9 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (BuildConfig.DEBUG) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
         enableEdgeToEdge()
         setContent {
             Mockup3DTheme {
@@ -63,6 +70,8 @@ private fun MockupStudioApp() {
     var uiState by remember { mutableStateOf(StudioUiState()) }
     var activeTab by remember { mutableStateOf(StudioTab.TEXT) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var engineReady by remember { mutableStateOf(false) }
+    var engineError by remember { mutableStateOf<String?>(null) }
 
     var colorPickerTarget by remember { mutableStateOf<ColorTarget?>(null) }
     var colorPickerHex by remember { mutableStateOf("#0C0D10") }
@@ -81,27 +90,38 @@ private fun MockupStudioApp() {
         }
     }
 
+    fun callApi(jsExpression: String) {
+        val wv = webViewRef
+        if (wv == null) {
+            showToast("موتور سه‌بعدی در حال بارگذاری است...")
+            return
+        }
+        val wrapped = "(function(){if(window.MockupAPI){$jsExpression;return 'OK';}return 'NOT_READY';})()"
+        wv.post {
+            wv.evaluateJavascript(wrapped) { res ->
+                if (res != null && res.contains("NOT_READY")) {
+                    scope.launch { showToast("موتور سه‌بعدی هنوز آماده نیست") }
+                }
+            }
+        }
+    }
+
     fun applyColorToTarget(target: ColorTarget, hex: String, alpha: Float) {
         when (target) {
-            ColorTarget.FRONT -> jsCall(
-                webViewRef,
-                "window.MockupAPI?.updateSelectedLayer({frontColor:${jsonQuote(hex)},frontAlpha:$alpha,marble:false},true)"
+            ColorTarget.FRONT -> callApi(
+                "window.MockupAPI.updateSelectedLayer({frontColor:${jsonQuote(hex)},frontAlpha:$alpha,marble:false},true)"
             )
-            ColorTarget.SIDE -> jsCall(
-                webViewRef,
-                "window.MockupAPI?.updateSelectedLayer({sideColor:${jsonQuote(hex)},sideAlpha:$alpha},true)"
+            ColorTarget.SIDE -> callApi(
+                "window.MockupAPI.updateSelectedLayer({sideColor:${jsonQuote(hex)},sideAlpha:$alpha},true)"
             )
-            ColorTarget.OUTLINE -> jsCall(
-                webViewRef,
-                "window.MockupAPI?.updateSelectedLayer({outlineColor:${jsonQuote(hex)},outlineEnabled:true},true)"
+            ColorTarget.OUTLINE -> callApi(
+                "window.MockupAPI.updateSelectedLayer({outlineColor:${jsonQuote(hex)},outlineEnabled:true},true)"
             )
-            ColorTarget.HEART -> jsCall(
-                webViewRef,
-                "window.MockupAPI?.updateSelectedLayer({heartColor:${jsonQuote(hex)}},true)"
+            ColorTarget.HEART -> callApi(
+                "window.MockupAPI.updateSelectedLayer({heartColor:${jsonQuote(hex)}},true)"
             )
-            ColorTarget.BACKGROUND -> jsCall(
-                webViewRef,
-                "window.MockupAPI?.setBackground({type:'solid',solidColor:${jsonQuote(hex)}},true)"
+            ColorTarget.BACKGROUND -> callApi(
+                "window.MockupAPI.setBackground({type:'solid',solidColor:${jsonQuote(hex)}},true)"
             )
         }
     }
@@ -116,8 +136,10 @@ private fun MockupStudioApp() {
                     UriImportHelper.readImageAsDataUrl(context, uri, maxDim = 1280, preserveAlpha = false)
                 }
                 if (dataUrl != null) {
-                    jsCall(webViewRef, "window.MockupAPI?.setBackground({type:'image',imageDataUrl:${jsonQuote(dataUrl)}},true)")
+                    callApi("window.MockupAPI.setBackground({type:'image',imageDataUrl:${jsonQuote(dataUrl)}},true)")
                     showToast("عکس پس‌زمینه اضافه شد")
+                } else {
+                    showToast("خطا در خواندن عکس پس‌زمینه")
                 }
             }
         }
@@ -133,8 +155,10 @@ private fun MockupStudioApp() {
                     UriImportHelper.readImageAsDataUrl(context, uri, maxDim = 768, preserveAlpha = true)
                 }
                 if (dataUrl != null) {
-                    jsCall(webViewRef, "window.MockupAPI?.addStickerLayer(${jsonQuote(dataUrl)})")
+                    callApi("window.MockupAPI.addStickerLayer(${jsonQuote(dataUrl)})")
                     showToast("استیکر به شکل سه‌بعدی اکسترود شد")
+                } else {
+                    showToast("خطا در خواندن تصویر استیکر")
                 }
             }
         }
@@ -152,10 +176,7 @@ private fun MockupStudioApp() {
                     if (b64 != null) name to b64 else null
                 }
                 if (pair != null) {
-                    jsCall(
-                        webViewRef,
-                        "window.MockupAPI?.importFontBase64(${jsonQuote(pair.first)},${jsonQuote(pair.second)})"
-                    )
+                    callApi("window.MockupAPI.importFontBase64(${jsonQuote(pair.first)},${jsonQuote(pair.second)})")
                 } else {
                     showToast("خواندن فایل فونت ناموفق بود")
                 }
@@ -167,7 +188,11 @@ private fun MockupStudioApp() {
         StudioJsBridge(
             context = context,
             onStateParsed = { next ->
-                scope.launch { uiState = next }
+                scope.launch {
+                    engineReady = true
+                    engineError = null
+                    uiState = next
+                }
             },
             onEyedropperColor = { hex ->
                 scope.launch {
@@ -188,6 +213,12 @@ private fun MockupStudioApp() {
             },
             onFontImportResult = { _, msg ->
                 scope.launch { showToast(msg) }
+            },
+            onFatalEngineError = { msg ->
+                scope.launch {
+                    engineReady = false
+                    engineError = msg
+                }
             }
         )
     }
@@ -228,7 +259,7 @@ private fun MockupStudioApp() {
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
                             setBackgroundColor(AndroidColor.TRANSPARENT)
-                            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+                            setLayerType(View.LAYER_TYPE_HARDWARE, null)
                             settings.apply {
                                 javaScriptEnabled = true
                                 domStorageEnabled = true
@@ -240,21 +271,66 @@ private fun MockupStudioApp() {
                                 useWideViewPort = false
                                 loadWithOverviewMode = false
                             }
-                            webChromeClient = object : android.webkit.WebChromeClient() {
-                                override fun onConsoleMessage(cm: android.webkit.ConsoleMessage?): Boolean {
-                                    if (cm != null && cm.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
-                                        android.util.Log.e("Mockup3DWeb", "${cm.message()} (${cm.sourceId()}:${cm.lineNumber()})")
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
+                                    if (cm != null) {
+                                        val msg = "${cm.message()} (${cm.sourceId()}:${cm.lineNumber()})"
+                                        when (cm.messageLevel()) {
+                                            ConsoleMessage.MessageLevel.ERROR -> Log.e("Mockup3DWeb", msg)
+                                            ConsoleMessage.MessageLevel.WARNING -> Log.w("Mockup3DWeb", msg)
+                                            else -> Log.i("Mockup3DWeb", msg)
+                                        }
                                     }
                                     return true
                                 }
                             }
-                            webViewClient = OfflineAssetsWebViewClient(ctx)
+                            webViewClient = OfflineAssetsWebViewClient(ctx) { err ->
+                                scope.launch {
+                                    engineError = err
+                                }
+                            }
                             addJavascriptInterface(jsBridge, "AndroidBridge")
                             loadUrl(OfflineAssetsWebViewClient.START_URL)
                             webViewRef = this
                         }
                     }
                 )
+
+                // Visible Compose error banner if WebView or 3D engine fails
+                engineError?.let { err ->
+                    Surface(
+                        color = Color(0xFF2B1414).copy(alpha = 0.96f),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, AccentDanger),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(20.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = AccentDanger)
+                                Text("خطا در راه‌اندازی موتور سه‌بعدی", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            }
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB4AB))
+                            Button(
+                                onClick = {
+                                    engineError = null
+                                    webViewRef?.loadUrl(OfflineAssetsWebViewClient.START_URL)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = CreamGold, contentColor = ObsidianInk)
+                            ) {
+                                Text("تلاش مجدد")
+                            }
+                        }
+                    }
+                }
 
                 // Floating sleek Top Bar (status-bar safe!)
                 Row(
@@ -297,7 +373,7 @@ private fun MockupStudioApp() {
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
-                                    onClick = { jsCall(webViewRef, "window.MockupAPI?.undo()") },
+                                    onClick = { callApi("window.MockupAPI.undo()") },
                                     enabled = uiState.canUndo,
                                     modifier = Modifier.testTag("undo_button")
                                 ) {
@@ -308,7 +384,7 @@ private fun MockupStudioApp() {
                                     )
                                 }
                                 IconButton(
-                                    onClick = { jsCall(webViewRef, "window.MockupAPI?.redo()") },
+                                    onClick = { callApi("window.MockupAPI.redo()") },
                                     enabled = uiState.canRedo,
                                     modifier = Modifier.testTag("redo_button")
                                 ) {
@@ -331,7 +407,7 @@ private fun MockupStudioApp() {
                         FilledTonalIconButton(
                             onClick = {
                                 val next = if (isMove) "orbit" else "move"
-                                jsCall(webViewRef, "window.MockupAPI?.setInteractionMode('$next')")
+                                callApi("window.MockupAPI.setInteractionMode('$next')")
                                 showToast(if (next == "move") "حالت جابجایی و مقیاس لایه" else "حالت چرخش سه‌بعدی دوربین")
                             },
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
@@ -368,7 +444,7 @@ private fun MockupStudioApp() {
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = ObsidianInk.copy(alpha = 0.9f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CreamGold)
+                        border = BorderStroke(1.dp, CreamGold)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -389,7 +465,7 @@ private fun MockupStudioApp() {
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Surface(
-                        onClick = { jsCall(webViewRef, "window.MockupAPI?.loadShowcase('i_love_3d')") },
+                        onClick = { callApi("window.MockupAPI.loadShowcase('i_love_3d')") },
                         shape = RoundedCornerShape(50),
                         color = ObsidianInk.copy(alpha = 0.62f)
                     ) {
@@ -401,7 +477,7 @@ private fun MockupStudioApp() {
                         )
                     }
                     Surface(
-                        onClick = { jsCall(webViewRef, "window.MockupAPI?.loadShowcase('morteza')") },
+                        onClick = { callApi("window.MockupAPI.loadShowcase('morteza')") },
                         shape = RoundedCornerShape(50),
                         color = ObsidianInk.copy(alpha = 0.62f)
                     ) {
@@ -420,43 +496,44 @@ private fun MockupStudioApp() {
                 state = uiState,
                 activeTab = activeTab,
                 onTabSelected = { activeTab = it },
-                onShowcase = { key -> jsCall(webViewRef, "window.MockupAPI?.loadShowcase('$key')") },
+                onShowcase = { key -> callApi("window.MockupAPI.loadShowcase('$key')") },
                 onUpdateText = { txt ->
-                    jsCall(webViewRef, "window.MockupAPI?.updateSelectedLayer({text:${jsonQuote(txt)}},true)")
+                    callApi("window.MockupAPI.updateSelectedLayer({text:${jsonQuote(txt)}},true)")
                 },
                 onAddTextLayer = { txt ->
-                    jsCall(webViewRef, "window.MockupAPI?.addTextLayer(${jsonQuote(txt)})")
+                    callApi("window.MockupAPI.addTextLayer(${jsonQuote(txt)})")
+                    showToast("لایه متن جدید اضافه شد")
                 },
-                onSelectLayer = { id -> jsCall(webViewRef, "window.MockupAPI?.selectLayer(${jsonQuote(id)})") },
-                onDuplicateLayer = { id -> jsCall(webViewRef, "window.MockupAPI?.duplicateLayer(${jsonQuote(id)})") },
-                onDeleteLayer = { id -> jsCall(webViewRef, "window.MockupAPI?.deleteLayer(${jsonQuote(id)})") },
-                onToggleLayerVisibility = { id -> jsCall(webViewRef, "window.MockupAPI?.toggleLayerVisibility(${jsonQuote(id)})") },
-                onSelectFont = { fid -> jsCall(webViewRef, "window.MockupAPI?.updateSelectedLayer({fontId:${jsonQuote(fid)}},true)") },
+                onSelectLayer = { id -> callApi("window.MockupAPI.selectLayer(${jsonQuote(id)})") },
+                onDuplicateLayer = { id -> callApi("window.MockupAPI.duplicateLayer(${jsonQuote(id)})") },
+                onDeleteLayer = { id -> callApi("window.MockupAPI.deleteLayer(${jsonQuote(id)})") },
+                onToggleLayerVisibility = { id -> callApi("window.MockupAPI.toggleLayerVisibility(${jsonQuote(id)})") },
+                onSelectFont = { fid -> callApi("window.MockupAPI.updateSelectedLayer({fontId:${jsonQuote(fid)}},true)") },
                 onImportFontClick = { fontPicker.launch(arrayOf("*/*")) },
                 onUpdateLayerNum = { field, value, commit ->
-                    jsCall(webViewRef, "window.MockupAPI?.updateSelectedLayer({$field:$value},$commit)")
+                    callApi("window.MockupAPI.updateSelectedLayer({$field:$value},$commit)")
                 },
                 onToggleOutline = { enabled ->
-                    jsCall(webViewRef, "window.MockupAPI?.updateSelectedLayer({outlineEnabled:$enabled},true)")
+                    callApi("window.MockupAPI.updateSelectedLayer({outlineEnabled:$enabled},true)")
                 },
                 onAlignChange = { align ->
-                    jsCall(webViewRef, "window.MockupAPI?.updateSelectedLayer({align:${jsonQuote(align)}},true)")
+                    callApi("window.MockupAPI.updateSelectedLayer({align:${jsonQuote(align)}},true)")
                 },
                 onApplyPreset = { id, applyBg ->
-                    jsCall(webViewRef, "window.MockupAPI?.applyStylePreset(${jsonQuote(id)},$applyBg)")
+                    callApi("window.MockupAPI.applyStylePreset(${jsonQuote(id)},$applyBg)")
                 },
                 onSaveFavoriteClick = { showSaveFavoriteDialog = true },
-                onDeleteFavorite = { id -> jsCall(webViewRef, "window.MockupAPI?.deleteFavorite(${jsonQuote(id)})") },
+                onDeleteFavorite = { id -> callApi("window.MockupAPI.deleteFavorite(${jsonQuote(id)})") },
                 onOpenColorPicker = { target, hex, alpha ->
                     colorPickerTarget = target
                     colorPickerHex = hex
                     colorPickerAlpha = alpha
                 },
                 onSetBackground = { type ->
-                    jsCall(webViewRef, "window.MockupAPI?.setBackground({type:${jsonQuote(type)}},true)")
+                    callApi("window.MockupAPI.setBackground({type:${jsonQuote(type)}},true)")
                 },
                 onUpdateBgFloat = { field, value ->
-                    jsCall(webViewRef, "window.MockupAPI?.setBackground({$field:$value},false)")
+                    callApi("window.MockupAPI.setBackground({$field:$value},false)")
                 },
                 onPickBgImage = {
                     bgImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -464,9 +541,9 @@ private fun MockupStudioApp() {
                 onPickStickerImage = {
                     stickerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
-                onSetCameraPreset = { p -> jsCall(webViewRef, "window.MockupAPI?.setCameraPreset(${jsonQuote(p)})") },
-                onSetCameraParam = { field, value -> jsCall(webViewRef, "window.MockupAPI?.setCameraParams({$field:$value})") },
-                onSetLightParam = { field, value -> jsCall(webViewRef, "window.MockupAPI?.setLight({$field:$value})") },
+                onSetCameraPreset = { p -> callApi("window.MockupAPI.setCameraPreset(${jsonQuote(p)})") },
+                onSetCameraParam = { field, value -> callApi("window.MockupAPI.setCameraParams({$field:$value})") },
+                onSetLightParam = { field, value -> callApi("window.MockupAPI.setLight({$field:$value})") },
                 onOpenExport = { showExportSheet = true },
                 onOpenAbout = { showAboutDialog = true }
             )
@@ -484,7 +561,7 @@ private fun MockupStudioApp() {
             onEyedropper = {
                 pendingEyedropperTarget = target
                 colorPickerTarget = null
-                jsCall(webViewRef, "window.MockupAPI?.setInteractionMode('eyedropper')")
+                callApi("window.MockupAPI.setInteractionMode('eyedropper')")
             },
             onConfirm = { hex, alpha ->
                 applyColorToTarget(target, hex, alpha)
@@ -500,11 +577,12 @@ private fun MockupStudioApp() {
             isTransparentBg = uiState.bg.type == "transparent",
             onDismiss = { showExportSheet = false },
             onExport = { w, h, fmt, transparent, shareAfter ->
+                if (!engineReady) {
+                    showToast("موتور سه‌بعدی هنوز آماده نیست")
+                    return@ExportSheet
+                }
                 isExporting = true
-                jsCall(
-                    webViewRef,
-                    "window.MockupAPI?.exportHighRes($w,$h,${jsonQuote(fmt)},$transparent,$shareAfter)"
-                )
+                callApi("window.MockupAPI.exportHighRes($w,$h,${jsonQuote(fmt)},$transparent,$shareAfter)")
             }
         )
     }
@@ -514,7 +592,7 @@ private fun MockupStudioApp() {
             onDismiss = { showSaveFavoriteDialog = false },
             onSave = { name ->
                 showSaveFavoriteDialog = false
-                jsCall(webViewRef, "window.MockupAPI?.saveCurrentAsFavorite(${jsonQuote(name)})")
+                callApi("window.MockupAPI.saveCurrentAsFavorite(${jsonQuote(name)})")
                 showToast("سبک «$name» ذخیره شد")
             }
         )
