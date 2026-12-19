@@ -457,13 +457,25 @@ private fun MockupStudioApp() {
                     }
                 }
 
-                // Quick floating showcase switcher (I ♥ 3D / مرتضی جان)
+                // Quick floating showcase switcher (فوتوجی / I ♥ 3D / مرتضی جان)
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(start = 12.dp, bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    Surface(
+                        onClick = { callApi("window.MockupAPI.loadShowcase('fotoji')") },
+                        shape = RoundedCornerShape(50),
+                        color = ObsidianInk.copy(alpha = 0.68f)
+                    ) {
+                        Text(
+                            "فوتوجی",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CreamGoldBright,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                        )
+                    }
                     Surface(
                         onClick = { callApi("window.MockupAPI.loadShowcase('i_love_3d')") },
                         shape = RoundedCornerShape(50),

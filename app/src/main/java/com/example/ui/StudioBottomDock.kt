@@ -430,10 +430,10 @@ private fun TextTabPanel(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    SampleCard("I ♥ 3D", "کرم استودیو", "#0C0D10", "#ECE4D5") { onShowcase("i_love_3d") }
-                    SampleCard("مرتضی جان", "مشکی و کرم", "#0C0D10", "#ECE4D5") { onShowcase("morteza") }
-                    SampleCard("فوتوجی", "مشکی کروم", "#08080A", "#DADDE2") { onShowcase("fotoji") }
-                    SampleCard("بهنام تاج‌الدینی", "طلایی لوکس", "#151518", "#F2C144") { onShowcase("behnam_gold") }
+                    SampleCard("فوتوجی", "مشکی کروم", "#050507", "#EAEDF2") { onShowcase("fotoji") }
+                    SampleCard("بهنام تاج‌الدینی", "قاب طلایی", "#1C1D20", "#D4A017") { onShowcase("behnam_gold") }
+                    SampleCard("I ♥ 3D", "مشکی و کرم", "#07080A", "#F0E8D7") { onShowcase("i_love_3d") }
+                    SampleCard("مرتضی جان", "مشکی و کرم", "#07080A", "#F0E8D7") { onShowcase("morteza") }
                 }
             }
         }
@@ -480,16 +480,16 @@ private fun StyleTabPanel(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    PresetSwatchCard("مشکی و کرم", "#0C0D10", "#ECE4D5", state.activePresetId == "black_cream") {
-                        onApplyPreset("black_cream", true)
-                    }
-                    PresetSwatchCard("مشکی کروم", "#08080A", "#DADDE2", state.activePresetId == "black_chrome") {
+                    PresetSwatchCard("مشکی کروم", "#050507", "#EAEDF2", state.activePresetId == "black_chrome") {
                         onApplyPreset("black_chrome", true)
                     }
-                    PresetSwatchCard("طلایی لوکس", "#151518", "#F2C144", state.activePresetId == "luxury_gold") {
+                    PresetSwatchCard("قاب طلایی", "#1C1D20", "#D4A017", state.activePresetId == "luxury_gold") {
                         onApplyPreset("luxury_gold", true)
                     }
-                    PresetSwatchCard("مرمر طلایی", "#F6F3ED", "#E5BC5F", state.activePresetId == "white_marble_gold") {
+                    PresetSwatchCard("مشکی و کرم", "#07080A", "#F0E8D7", state.activePresetId == "black_cream") {
+                        onApplyPreset("black_cream", true)
+                    }
+                    PresetSwatchCard("مرمر طلایی", "#F6F3ED", "#E2B64C", state.activePresetId == "white_marble_gold") {
                         onApplyPreset("white_marble_gold", true)
                     }
                     state.favorites.forEach { fav ->

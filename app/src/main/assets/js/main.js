@@ -28,17 +28,21 @@ let state = {
   selectedLayerId: null,
   activePresetId: 'black_cream',
   bg: {
-    type: 'gradient_cream',
-    solidColor: '#efe7d8',
-    topColor: '#fcfaf4',
-    bottomColor: '#dfd2bc',
+    type: 'gradient_silver',
+    solidColor: '#cfd1d6',
+    topColor: '#fafafa',
+    bottomColor: '#868890',
     imageDataUrl: null,
     imageBlur: 0,
-    reflectionOpacity: 0.16,
-    shadowOpacity: 0.42
+    reflectionOpacity: 0.12,
+    shadowOpacity: 0.62,
+    shadowRadius: 3.6,
+    shadowColor: '#0c0d10',
+    bloomOpacity: 0.0,
+    bloomColor: '#e0a81c'
   },
-  light: { azimuth: 37, elevation: 60, intensity: 2.35 },
-  camera: { preset: 'perspective', tilt: 47, yaw: 24, fov: 35, zoom: 9.2 },
+  light: { azimuth: -40, elevation: 52, intensity: 2.65 },
+  camera: { preset: 'chrome_low_left', tilt: 56, yaw: -35, fov: 45, zoom: 7.4 },
   interactionMode: 'orbit'
 };
 
@@ -125,13 +129,21 @@ window.MockupAPI = {
         bottomColor: p.bgBottom,
         solidColor: p.bgColor,
         reflectionOpacity: p.reflectionOpacity,
-        shadowOpacity: p.shadowOpacity
+        shadowOpacity: p.shadowOpacity,
+        shadowRadius: p.shadowRadius ?? 5.0,
+        shadowColor: p.shadowColor ?? '#1b1611',
+        bloomOpacity: p.bloomOpacity ?? 0.0,
+        bloomColor: p.bloomColor ?? '#e0a81c'
       };
+      if (p.light) {
+        state.light = { ...p.light };
+      }
     }
-    state.camera.preset = sc.cameraPreset || 'perspective';
+    state.camera.preset = sc.cameraPreset || (p && p.cameraPreset) || 'cream_perspective';
     engine.setCameraPreset(state.camera.preset);
     pushHistory();
     renderAll();
+    engine.fitCameraToWidth(0.70);
   },
 
   addTextLayer(text) {
@@ -246,10 +258,8 @@ window.MockupAPI = {
     const p = STYLE_PRESETS[presetId] || favorites.find(f => f.id === presetId)?.style;
     if (!p) return;
     state.activePresetId = presetId;
-    const target = getSelectedLayer();
-    if (target) {
-      Object.assign(target, cloneStyle(p));
-    }
+    // Apply preset style to all visible layers so multi-layer text matches cohesively!
+    state.layers.forEach(l => Object.assign(l, cloneStyle(p)));
     if (applyBg && p.bgType) {
       state.bg = {
         ...state.bg,
@@ -258,11 +268,23 @@ window.MockupAPI = {
         topColor: p.bgTop ?? state.bg.topColor,
         bottomColor: p.bgBottom ?? state.bg.bottomColor,
         reflectionOpacity: p.reflectionOpacity ?? state.bg.reflectionOpacity,
-        shadowOpacity: p.shadowOpacity ?? state.bg.shadowOpacity
+        shadowOpacity: p.shadowOpacity ?? state.bg.shadowOpacity,
+        shadowRadius: p.shadowRadius ?? state.bg.shadowRadius,
+        shadowColor: p.shadowColor ?? state.bg.shadowColor,
+        bloomOpacity: p.bloomOpacity ?? 0.0,
+        bloomColor: p.bloomColor ?? '#e0a81c'
       };
+    }
+    if (p.light) {
+      state.light = { ...p.light };
+    }
+    if (p.cameraPreset) {
+      state.camera.preset = p.cameraPreset;
+      engine.setCameraPreset(p.cameraPreset);
     }
     pushHistory();
     renderAll();
+    engine.fitCameraToWidth(0.70);
   },
 
   applyStyleToAll(presetId) {
@@ -516,8 +538,8 @@ async function boot() {
     });
 
     stage = 'showcase';
-    console.log('BOOT: loading default showcase I ♥ 3D');
-    window.MockupAPI.loadShowcase('i_love_3d');
+    console.log('BOOT: loading default showcase فوتوجی (black_chrome)');
+    window.MockupAPI.loadShowcase('fotoji');
     window.__engineReady = true;
     console.log('BOOT: READY');
     if (bootOverlay) bootOverlay.classList.add('hidden');

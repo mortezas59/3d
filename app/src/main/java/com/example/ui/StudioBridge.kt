@@ -78,6 +78,9 @@ class OfflineAssetsWebViewClient(
         request: WebResourceRequest?
     ): WebResourceResponse? {
         val uri = request?.url ?: return null
+        if (uri.path == "/favicon.ico") {
+            return WebResourceResponse("image/x-icon", null, 204, "No Content", emptyMap(), null)
+        }
         return assetLoader.shouldInterceptRequest(uri)
     }
 

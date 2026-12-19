@@ -41,15 +41,25 @@ export class Mockup3DEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    // RoomEnvironment for authentic studio reflections (with safe fallback)
+    // High-contrast studio softbox environment map for razor-sharp chrome & gold reflections
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       pmrem.compileEquirectangularShader();
-      this.envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      const studioScene = createHighContrastStudioEnv();
+      this.envTex = pmrem.fromScene(studioScene, 0.025).texture;
       this.scene.environment = this.envTex;
       pmrem.dispose();
     } catch (e) {
-      console.warn('RoomEnvironment fallback:', e);
+      console.warn('Studio env fallback:', e);
+      try {
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        pmrem.compileEquirectangularShader();
+        this.envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        this.scene.environment = this.envTex;
+        pmrem.dispose();
+      } catch (e2) {
+        console.warn('RoomEnvironment fallback:', e2);
+      }
     }
 
     canvas.addEventListener('webglcontextlost', (e) => {
@@ -59,35 +69,35 @@ export class Mockup3DEngine {
       this.requestRender();
     });
 
-    // Procedural marble texture (lazy created)
+    // Procedural marble texture
     this.marbleTexture = createMarbleTexture();
 
-    // Lighting rig
-    this.lightAzimuth = 0.65;
-    this.lightElevation = 1.05;
-    this.lightIntensity = 2.35;
-    this.setupLights();
-
-    // Backdrop gradient mesh (in screen-aligned sky plane behind floor) + Floor shadow receiver
-    this.bgState = {
-      type: 'gradient_cream',
-      solidColor: '#efe7d8',
-      topColor: '#fcfaf4',
-      bottomColor: '#dfd2bc',
-      imageDataUrl: null,
-      imageBlur: 0,
-      reflectionOpacity: 0.16,
-      shadowOpacity: 0.42
-    };
-    this.setupStudioFloor();
-
-    // Layers container
+    // Initialize ALL state & container fields before invoking any setup methods
     this.layerGroups = new Map(); // layerId -> THREE.Group
     this.reflectionGroups = new Map(); // layerId -> THREE.Group
     this.selectionRing = null;
     this.selectedLayerId = null;
+    this.stickerImages = new Map(); // layerId -> HTMLImageElement
 
-    // Camera spherical orbit state
+    this.lightAzimuth = 0.65;
+    this.lightElevation = 1.05;
+    this.lightIntensity = 2.35;
+
+    this.bgState = {
+      type: 'gradient_silver',
+      solidColor: '#efe7d8',
+      topColor: '#fafafa',
+      bottomColor: '#868890',
+      imageDataUrl: null,
+      imageBlur: 0,
+      reflectionOpacity: 0.14,
+      shadowOpacity: 0.56,
+      shadowRadius: 4.5,
+      shadowColor: '#0c0d10',
+      bloomOpacity: 0.0,
+      bloomColor: '#e0a81c'
+    };
+
     this.orbit = {
       theta: 0.42,
       phi: 0.82,
@@ -95,9 +105,7 @@ export class Mockup3DEngine {
       target: new THREE.Vector3(0, 0.0, 0.0),
       fov: 35
     };
-    this.updateCamera();
 
-    // Gesture state
     this.interactionMode = 'orbit'; // 'orbit' | 'move' | 'eyedropper'
     this.pointers = new Map();
     this.lastPinchDist = 0;
@@ -109,13 +117,14 @@ export class Mockup3DEngine {
     this.raycaster = new THREE.Raycaster();
     this.groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
-    // Sticker cache (layerId -> HTMLImageElement)
-    this.stickerImages = new Map();
-
-    // Animation loop (on-demand + gentle inertia)
     this.needsRender = true;
     this.isExporting = false;
     this.rafId = null;
+
+    // Now safely invoke setup routines
+    this.setupLights();
+    this.setupStudioFloor();
+    this.updateCamera();
     this.bindEvents();
     this.resize();
     this.startLoop();
@@ -195,6 +204,21 @@ export class Mockup3DEngine {
     this.bounceFloor.position.y = -0.002;
     this.scene.add(this.bounceFloor);
 
+    // Lightweight warm additive glow/bloom halo beneath luxury gold letters
+    this.bloomTex = createRadialGlowTexture('#ffca45');
+    this.bloomMat = new THREE.MeshBasicMaterial({
+      map: this.bloomTex,
+      color: new THREE.Color('#e0a81c'),
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    this.bloomPlane = new THREE.Mesh(new THREE.PlaneGeometry(10, 6), this.bloomMat);
+    this.bloomPlane.rotation.x = -Math.PI * 0.5;
+    this.bloomPlane.position.y = 0.012;
+    this.scene.add(this.bloomPlane);
+
     this.applyBackgroundUI();
   }
 
@@ -209,8 +233,24 @@ export class Mockup3DEngine {
     const bgImgEl = document.getElementById('bg-image-layer');
     const body = document.body;
 
-    const { type, solidColor, topColor, bottomColor, imageDataUrl, imageBlur, shadowOpacity, reflectionOpacity } = this.bgState;
+    const {
+      type, solidColor, topColor, bottomColor,
+      imageDataUrl, imageBlur, shadowOpacity, shadowRadius, shadowColor,
+      reflectionOpacity, bloomOpacity, bloomColor
+    } = this.bgState;
+
     this.shadowMat.opacity = shadowOpacity ?? 0.42;
+    if (shadowColor) this.shadowMat.color.set(shadowColor);
+    if (shadowRadius !== undefined && this.keyLight) {
+      this.keyLight.shadow.radius = shadowRadius;
+    }
+
+    if (this.bloomMat && this.bloomPlane) {
+      const bOp = type === 'transparent' ? 0 : (bloomOpacity ?? 0);
+      this.bloomMat.opacity = bOp;
+      if (bloomColor) this.bloomMat.color.set(bloomColor);
+      this.bloomPlane.visible = bOp > 0.01;
+    }
 
     if (type === 'transparent') {
       this.scene.background = null;
@@ -231,14 +271,14 @@ export class Mockup3DEngine {
     } else {
       if (checker) checker.style.display = 'none';
       if (bgImgEl) bgImgEl.style.display = 'none';
-      let top = topColor || '#fcfaf4';
-      let bot = bottomColor || '#dfd2bc';
-      if (type === 'gradient_cream') { top = '#fdfbf6'; bot = '#e1d4be'; }
-      else if (type === 'gradient_silver') { top = '#f0f0f3'; bot = '#a5a7af'; }
-      else if (type === 'gradient_dark') { top = '#26262b'; bot = '#09090b'; }
+      let top = topColor || '#fffefb';
+      let bot = bottomColor || '#d9cbb2';
+      if (type === 'gradient_cream') { top = topColor || '#fffefb'; bot = bottomColor || '#d9cbb2'; }
+      else if (type === 'gradient_silver') { top = topColor || '#fafafa'; bot = bottomColor || '#868890'; }
+      else if (type === 'gradient_dark') { top = topColor || '#26272c'; bot = bottomColor || '#060608'; }
       else if (type === 'solid') { top = solidColor || '#efe7d8'; bot = solidColor || '#efe7d8'; }
 
-      this.scene.background = createStudioGradientTexture(top, bot, type === 'gradient_dark');
+      this.scene.background = createStudioGradientTexture(top, bot, type);
       this.renderer.setClearColor(new THREE.Color(bot), 1);
       body.style.background = bot;
     }
@@ -250,10 +290,75 @@ export class Mockup3DEngine {
       grp.traverse((child) => {
         if (child.isMesh && child.material) {
           const mats = Array.isArray(child.material) ? child.material : [child.material];
-          mats.forEach(m => { m.opacity = reflOp * 0.55; });
+          mats.forEach(m => { m.opacity = reflOp * 0.65; });
         }
       });
     }
+  }
+
+  // Automatically frame the active 3D layers so text fills ~70% of the viewport width!
+  fitCameraToWidth(fillRatio = 0.70) {
+    const unionBox = new THREE.Box3();
+    for (const grp of this.layerGroups.values()) {
+      grp.updateMatrixWorld(true);
+      unionBox.expandByObject(grp);
+    }
+    if (unionBox.isEmpty()) return;
+
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    unionBox.getCenter(center);
+    unionBox.getSize(size);
+    this.orbit.target.copy(center);
+
+    // Update bloom glow position/scale under the active composition
+    if (this.bloomPlane) {
+      this.bloomPlane.position.set(center.x, 0.012, center.z);
+      this.bloomPlane.scale.set(Math.max(1.2, size.x * 0.16), Math.max(1.2, size.z * 0.28), 1);
+    }
+
+    // Place camera at unit direction for current theta/phi, then solve exact distance for 70% projected width
+    const { theta, phi, fov } = this.orbit;
+    const dir = new THREE.Vector3(
+      Math.sin(phi) * Math.sin(theta),
+      Math.cos(phi),
+      Math.sin(phi) * Math.cos(theta)
+    ).normalize();
+
+    const corners = [
+      new THREE.Vector3(unionBox.min.x, unionBox.min.y, unionBox.min.z),
+      new THREE.Vector3(unionBox.min.x, unionBox.min.y, unionBox.max.z),
+      new THREE.Vector3(unionBox.min.x, unionBox.max.y, unionBox.min.z),
+      new THREE.Vector3(unionBox.min.x, unionBox.max.y, unionBox.max.z),
+      new THREE.Vector3(unionBox.max.x, unionBox.min.y, unionBox.min.z),
+      new THREE.Vector3(unionBox.max.x, unionBox.min.y, unionBox.max.z),
+      new THREE.Vector3(unionBox.max.x, unionBox.max.y, unionBox.min.z),
+      new THREE.Vector3(unionBox.max.x, unionBox.max.y, unionBox.max.z)
+    ];
+
+    const aspect = this.camera.aspect || 0.7;
+    const vHalf = Math.tan(THREE.MathUtils.degToRad(fov) * 0.5);
+    const hHalf = vHalf * aspect;
+
+    // Binary search exact camera distance so max |ndc.x| ≈ fillRatio (and |ndc.y| <= 0.76)
+    let lo = 2.0, hi = 28.0;
+    for (let i = 0; i < 16; i++) {
+      const mid = (lo + hi) * 0.5;
+      this.camera.position.copy(center).addScaledVector(dir, mid);
+      this.camera.lookAt(center);
+      this.camera.updateMatrixWorld(true);
+      this.camera.updateProjectionMatrix();
+      let maxAbsX = 0, maxAbsY = 0;
+      for (const c of corners) {
+        const p = c.clone().project(this.camera);
+        maxAbsX = Math.max(maxAbsX, Math.abs(p.x));
+        maxAbsY = Math.max(maxAbsY, Math.abs(p.y));
+      }
+      if (maxAbsX > fillRatio || maxAbsY > 0.72) lo = mid;
+      else hi = mid;
+    }
+    this.orbit.radius = Math.max(3.2, Math.min(20, hi));
+    this.updateCamera();
   }
 
   setCameraPreset(presetId) {
@@ -348,40 +453,42 @@ export class Mockup3DEngine {
     const sideTransparent = (layer.sideAlpha ?? 1) < 0.99;
 
     const frontMat = new THREE.MeshPhysicalMaterial({
-      color: layer.marble ? '#ffffff' : new THREE.Color(layer.frontColor || '#0c0d10'),
+      color: layer.marble ? '#ffffff' : new THREE.Color(layer.frontColor || '#07080a'),
       map: layer.marble ? this.marbleTexture : null,
-      metalness: layer.frontMetalness ?? 0.16,
-      roughness: layer.frontRoughness ?? 0.08,
+      metalness: layer.frontMetalness ?? 0.20,
+      roughness: layer.frontRoughness ?? 0.12,
       clearcoat: layer.clearcoat ?? 1.0,
-      clearcoatRoughness: 0.04,
-      envMapIntensity: 1.35,
+      clearcoatRoughness: layer.clearcoatRoughness ?? 0.04,
+      envMapIntensity: layer.frontRoughness > 0.4 ? 0.65 : 1.75,
       transparent: frontTransparent,
       opacity: layer.frontAlpha ?? 1
     });
 
+    const sideEnvIntensity = layer.envMapIntensity ?? 2.6;
     const sideMat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(layer.sideColor || '#ece4d5'),
-      metalness: layer.metalness ?? 0.72,
+      color: new THREE.Color(layer.sideColor || '#eaedf2'),
+      metalness: layer.metalness ?? 1.0,
       roughness: layer.roughness ?? 0.20,
-      clearcoat: 0.55,
-      clearcoatRoughness: 0.16,
-      envMapIntensity: 1.65,
+      clearcoat: layer.metalness >= 0.9 ? 0.35 : 0.6,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: sideEnvIntensity,
       transparent: sideTransparent,
       opacity: layer.sideAlpha ?? 1
     });
 
     const heartMat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(layer.heartColor || '#f0262d'),
-      metalness: 0.10,
+      color: new THREE.Color(layer.heartColor || '#f0232b'),
+      metalness: 0.12,
       roughness: 0.08,
       clearcoat: 1.0,
       clearcoatRoughness: 0.04,
-      envMapIntensity: 1.4
+      envMapIntensity: 1.65
     });
 
-    const depth = Math.max(0.05, Math.min(2.4, layer.depth ?? 0.56));
-    const bevelSize = Math.max(0.0, Math.min(0.12, layer.bevelSize ?? 0.022));
-    const bevelThickness = Math.max(0.0, Math.min(0.14, layer.bevelThickness ?? 0.022));
+    const depth = Math.max(0.05, Math.min(2.4, layer.depth ?? 0.68));
+    const bevelSize = Math.max(0.0, Math.min(0.12, layer.bevelSize ?? 0.042));
+    const bevelThickness = Math.max(0.0, Math.min(0.14, layer.bevelThickness ?? 0.048));
+    const bevelSegments = Math.max(1, Math.min(8, Math.round(layer.bevelSegments ?? 4)));
 
     if (layer.type === 'sticker' && layer.imageDataUrl) {
       let img = this.stickerImages.get(layer.id);
@@ -408,7 +515,7 @@ export class Mockup3DEngine {
       const layout = this.shaper.buildLayout(
         layer.text || '',
         layer.fontId || 'vazirmatn',
-        layer.fontSize || 1.9,
+        layer.fontSize || 2.0,
         layer.lineSpacing || 1.22,
         layer.align || 'center'
       );
@@ -418,17 +525,18 @@ export class Mockup3DEngine {
         bevelEnabled: bevelSize > 0.001 || bevelThickness > 0.001,
         bevelThickness,
         bevelSize,
-        bevelSegments: 4,
-        curveSegments: 10
+        bevelSegments,
+        curveSegments: 12
       };
 
       const outlineMat = layer.outlineEnabled
         ? new THREE.MeshPhysicalMaterial({
-            color: new THREE.Color(layer.outlineColor || '#e5bc5f'),
-            metalness: Math.max(0.5, layer.metalness ?? 0.8),
-            roughness: 0.18,
-            clearcoat: 0.85,
-            envMapIntensity: 1.65
+            color: new THREE.Color(layer.outlineColor || '#f5c74b'),
+            metalness: layer.outlineMetalness ?? 1.0,
+            roughness: layer.outlineRoughness ?? 0.16,
+            clearcoat: 0.75,
+            clearcoatRoughness: 0.10,
+            envMapIntensity: Math.max(2.6, sideEnvIntensity)
           })
         : null;
 
@@ -445,14 +553,15 @@ export class Mockup3DEngine {
         if (outlineMat && (layer.outlineSize ?? 0.03) > 0.004) {
           const outShapes = offsetShapes(shapes, layer.outlineSize);
           const outGeo = new THREE.ExtrudeGeometry(outShapes, {
-            depth: depth * 0.99,
+            depth: depth * 0.992,
             bevelEnabled: true,
-            bevelThickness: bevelThickness * 1.12,
-            bevelSize: bevelSize * 1.15,
-            bevelSegments: 3,
-            curveSegments: 8
+            bevelThickness: bevelThickness * 1.18,
+            bevelSize: bevelSize * 1.12,
+            bevelSegments: 4,
+            curveSegments: 10
           });
-          outGeo.translate(x, y, -depth * 1.005);
+          // Slight proud Z offset creates a razor-crisp metallic rim catching light around matte charcoal top face
+          outGeo.translate(x, y, -depth * 1.004);
           const outMesh = new THREE.Mesh(outGeo, outlineMat);
           outMesh.castShadow = true;
           outMesh.receiveShadow = true;
@@ -552,6 +661,7 @@ export class Mockup3DEngine {
         this.scene.background = null;
         this.renderer.setClearColor(0x000000, 0);
         for (const r of this.reflectionGroups.values()) r.visible = false;
+        if (this.bloomPlane) this.bloomPlane.visible = false;
       }
 
       this.renderer.render(this.scene, this.camera);
@@ -799,27 +909,106 @@ export class Mockup3DEngine {
   }
 }
 
-function createStudioGradientTexture(topHex, botHex, isDark = false) {
+// High-contrast photographer's studio softbox environment scene
+// Alternating pure-white softboxes & deep black negative-fill flags produce crisp chrome & 24K gold reflections!
+function createHighContrastStudioEnv() {
+  const s = new THREE.Scene();
+  s.background = new THREE.Color('#090a0d');
+
+  const panelGeo = new THREE.PlaneGeometry(1, 1);
+  const addPanel = (colorHex, intensity, pos, rot, scale) => {
+    const c = new THREE.Color(colorHex).multiplyScalar(intensity);
+    const mat = new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide });
+    const m = new THREE.Mesh(panelGeo, mat);
+    m.position.set(pos[0], pos[1], pos[2]);
+    m.rotation.set(rot[0], rot[1], rot[2]);
+    m.scale.set(scale[0], scale[1], 1);
+    s.add(m);
+  };
+
+  // Overhead crisp softbox strip (primary bright sheen across top bevels)
+  addPanel('#ffffff', 12.0, [0, 12, 0], [Math.PI * 0.5, 0, 0], [18, 6]);
+  // Bright front-left vertical strip (signature chrome bright edge on فوتوجی)
+  addPanel('#f6f8ff', 14.0, [-10, 4, 6], [0, Math.PI * 0.34, 0], [4.5, 16]);
+  // Warm right strip (gives 24K gold & cream pearl rich warm-to-cool transition)
+  addPanel('#fff1cf', 11.5, [11, 5, 4], [0, -Math.PI * 0.42, 0], [5.5, 14]);
+  // Sharp rear rim light panel
+  addPanel('#ffffff', 9.0, [2, 6, -12], [0, 0, 0], [20, 5]);
+  // Secondary narrow highlight strip
+  addPanel('#ffffff', 15.0, [-4, 9, -8], [Math.PI * 0.25, 0.3, 0], [14, 2.2]);
+
+  // Deep black negative-fill flags right beside softboxes for dramatic chrome contrast
+  addPanel('#010102', 1.0, [-11, 2, -2], [0, Math.PI * 0.5, 0], [6, 18]);
+  addPanel('#020203', 1.0, [10, 1, -4], [0, -Math.PI * 0.5, 0], [7, 18]);
+  addPanel('#030304', 1.0, [0, -8, 0], [-Math.PI * 0.5, 0, 0], [28, 28]);
+
+  return s;
+}
+
+function createRadialGlowTexture(hexColor) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  const col = new THREE.Color(hexColor);
+  const r = Math.round(col.r * 255);
+  const g = Math.round(col.g * 255);
+  const b = Math.round(col.b * 255);
+  const grad = ctx.createRadialGradient(128, 128, 8, 128, 128, 124);
+  grad.addColorStop(0.0, `rgba(${r},${g},${b},0.85)`);
+  grad.addColorStop(0.38, `rgba(${r},${g},${b},0.35)`);
+  grad.addColorStop(0.75, `rgba(${r},${g},${b},0.08)`);
+  grad.addColorStop(1.0, `rgba(${r},${g},${b},0.0)`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createStudioGradientTexture(topHex, botHex, bgType = 'gradient_cream') {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d');
-  const grad = ctx.createRadialGradient(290, 175, 20, 256, 256, 420);
-  grad.addColorStop(0, topHex);
-  grad.addColorStop(0.62, blendHex(topHex, botHex, 0.55));
-  grad.addColorStop(1, botHex);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle floor horizon sheen
-  if (!isDark) {
+  if (bgType === 'gradient_silver') {
+    // Crisp white top-left to cool studio grey bottom-right (matches فوتوجی)
+    const grad = ctx.createLinearGradient(0, 0, 420, 512);
+    grad.addColorStop(0.0, topHex);
+    grad.addColorStop(0.45, blendHex(topHex, botHex, 0.35));
+    grad.addColorStop(1.0, botHex);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
+    const spot = ctx.createRadialGradient(180, 120, 10, 200, 160, 320);
+    spot.addColorStop(0, 'rgba(255,255,255,0.45)');
+    spot.addColorStop(1, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = spot;
+    ctx.fillRect(0, 0, 512, 512);
+  } else if (bgType === 'gradient_dark') {
+    // Glossy obsidian studio with soft spotlight glow under the gold letters
+    const grad = ctx.createRadialGradient(256, 265, 20, 256, 256, 380);
+    grad.addColorStop(0.0, topHex);
+    grad.addColorStop(0.55, blendHex(topHex, botHex, 0.62));
+    grad.addColorStop(1.0, botHex);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
+  } else {
+    // Warm sunlit cream studio gradient with light from top-right (matches I ♥ 3D)
+    const grad = ctx.createRadialGradient(340, 140, 20, 240, 280, 460);
+    grad.addColorStop(0.0, topHex);
+    grad.addColorStop(0.55, blendHex(topHex, botHex, 0.48));
+    grad.addColorStop(1.0, botHex);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
     const vig = ctx.createLinearGradient(0, 0, 0, 512);
-    vig.addColorStop(0, 'rgba(255,255,255,0.22)');
+    vig.addColorStop(0, 'rgba(255,255,255,0.28)');
     vig.addColorStop(0.5, 'rgba(255,255,255,0.0)');
-    vig.addColorStop(1, 'rgba(130,115,92,0.12)');
+    vig.addColorStop(1, 'rgba(130,108,76,0.14)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, 512, 512);
   }
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
