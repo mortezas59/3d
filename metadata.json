@@ -1,0 +1,6 @@
+{
+  "name": "3D Mockup",
+  "description": "Offline Persian and English 3D extruded text mockup studio with HarfBuzz shaping, OpenType extrusion, realistic studio lighting, and 3000px export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

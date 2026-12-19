@@ -1,0 +1,281 @@
+// Ready-made style presets & sample showcase scenes matching the reference renders
+
+export const STYLE_PRESETS = {
+  black_cream: {
+    id: 'black_cream',
+    name: 'مشکی و کرم',
+    frontColor: '#0c0d10',
+    frontAlpha: 1,
+    sideColor: '#ece4d5',
+    sideAlpha: 1,
+    heartColor: '#f0262d',
+    metalness: 0.72,
+    roughness: 0.20,
+    frontMetalness: 0.16,
+    frontRoughness: 0.08,
+    clearcoat: 1.0,
+    depth: 0.56,
+    bevelSize: 0.022,
+    bevelThickness: 0.022,
+    outlineEnabled: false,
+    outlineColor: '#e9dcc4',
+    outlineSize: 0.032,
+    marble: false,
+    bgType: 'gradient_cream',
+    bgColor: '#efe7d8',
+    bgTop: '#fcfaf4',
+    bgBottom: '#dfd2bc',
+    reflectionOpacity: 0.16,
+    shadowOpacity: 0.42
+  },
+  black_chrome: {
+    id: 'black_chrome',
+    name: 'مشکی کروم',
+    frontColor: '#08080a',
+    frontAlpha: 1,
+    sideColor: '#dadde2',
+    sideAlpha: 1,
+    heartColor: '#e53935',
+    metalness: 0.94,
+    roughness: 0.12,
+    frontMetalness: 0.20,
+    frontRoughness: 0.06,
+    clearcoat: 1.0,
+    depth: 0.62,
+    bevelSize: 0.024,
+    bevelThickness: 0.024,
+    outlineEnabled: false,
+    outlineColor: '#d0d5dd',
+    outlineSize: 0.03,
+    marble: false,
+    bgType: 'gradient_silver',
+    bgColor: '#cfd1d6',
+    bgTop: '#efeff1',
+    bgBottom: '#a6a7ae',
+    reflectionOpacity: 0.22,
+    shadowOpacity: 0.48
+  },
+  luxury_gold: {
+    id: 'luxury_gold',
+    name: 'طلایی لوکس',
+    frontColor: '#151518',
+    frontAlpha: 1,
+    sideColor: '#f2c144',
+    sideAlpha: 1,
+    heartColor: '#f2c144',
+    metalness: 0.95,
+    roughness: 0.18,
+    frontMetalness: 0.22,
+    frontRoughness: 0.16,
+    clearcoat: 0.92,
+    depth: 0.66,
+    bevelSize: 0.022,
+    bevelThickness: 0.026,
+    outlineEnabled: true,
+    outlineColor: '#f6cb5a',
+    outlineSize: 0.045,
+    marble: false,
+    bgType: 'gradient_dark',
+    bgColor: '#141417',
+    bgTop: '#242429',
+    bgBottom: '#0a0a0c',
+    reflectionOpacity: 0.28,
+    shadowOpacity: 0.65
+  },
+  white_marble_gold: {
+    id: 'white_marble_gold',
+    name: 'مرمر سفید طلایی',
+    frontColor: '#f6f3ed',
+    frontAlpha: 1,
+    sideColor: '#e5bc5f',
+    sideAlpha: 1,
+    heartColor: '#d43a3a',
+    metalness: 0.88,
+    roughness: 0.20,
+    frontMetalness: 0.08,
+    frontRoughness: 0.14,
+    clearcoat: 0.96,
+    depth: 0.58,
+    bevelSize: 0.026,
+    bevelThickness: 0.026,
+    outlineEnabled: false,
+    outlineColor: '#e5bc5f',
+    outlineSize: 0.035,
+    marble: true,
+    bgType: 'gradient_cream',
+    bgColor: '#f1ece2',
+    bgTop: '#ffffff',
+    bgBottom: '#dfd5c3',
+    reflectionOpacity: 0.18,
+    shadowOpacity: 0.38
+  }
+};
+
+export const CAMERA_PRESETS = {
+  perspective: { name: 'پرسپکتیو کلاسیک', theta: 0.42, phi: 0.82, radius: 9.2, fov: 35, targetY: 0.1 },
+  front: { name: 'روبرو', theta: 0.0, phi: 1.48, radius: 9.0, fov: 32, targetY: 0.2 },
+  isometric: { name: 'ایزومتریک', theta: 0.72, phi: 0.92, radius: 10.6, fov: 26, targetY: 0.0 },
+  top: { name: 'از بالا', theta: 0.05, phi: 0.42, radius: 9.8, fov: 34, targetY: 0.0 },
+  hero_low: { name: 'زاویه لوکس', theta: -0.46, phi: 0.78, radius: 8.6, fov: 36, targetY: 0.15 }
+};
+
+export const SHOWCASE_SCENES = {
+  i_love_3d: {
+    name: 'I ♥ 3D',
+    presetId: 'black_cream',
+    cameraPreset: 'perspective',
+    layers: [
+      {
+        id: 'layer_i_heart',
+        type: 'text',
+        text: 'I ♥',
+        fontId: 'merriweather',
+        fontSize: 1.75,
+        lineSpacing: 1.05,
+        align: 'center',
+        posX: -0.18,
+        posY: 0.0,
+        posZ: -1.12,
+        scale: 1.0,
+        rotX: -Math.PI * 0.5,
+        rotY: 0,
+        rotZ: 0,
+        visible: true,
+        ...cloneStyle(STYLE_PRESETS.black_cream)
+      },
+      {
+        id: 'layer_3d',
+        type: 'text',
+        text: '3D',
+        fontId: 'merriweather',
+        fontSize: 2.35,
+        lineSpacing: 1.05,
+        align: 'center',
+        posX: 0.14,
+        posY: 0.0,
+        posZ: 0.85,
+        scale: 1.0,
+        rotX: -Math.PI * 0.5,
+        rotY: 0,
+        rotZ: 0,
+        visible: true,
+        ...cloneStyle(STYLE_PRESETS.black_cream)
+      }
+    ]
+  },
+  morteza: {
+    name: 'مرتضی جان',
+    presetId: 'black_cream',
+    cameraPreset: 'perspective',
+    layers: [
+      {
+        id: 'layer_morteza',
+        type: 'text',
+        text: 'مرتضی جان',
+        fontId: 'lalezar',
+        fontSize: 2.05,
+        lineSpacing: 1.25,
+        align: 'center',
+        posX: 0,
+        posY: 0,
+        posZ: 0,
+        scale: 1.0,
+        rotX: -Math.PI * 0.5,
+        rotY: 0,
+        rotZ: 0,
+        visible: true,
+        ...cloneStyle(STYLE_PRESETS.black_cream)
+      }
+    ]
+  },
+  fotoji: {
+    name: 'فوتوجی',
+    presetId: 'black_chrome',
+    cameraPreset: 'hero_low',
+    layers: [
+      {
+        id: 'layer_fotoji',
+        type: 'text',
+        text: 'فوتوجی',
+        fontId: 'lalezar',
+        fontSize: 2.3,
+        lineSpacing: 1.2,
+        align: 'center',
+        posX: 0,
+        posY: 0,
+        posZ: 0,
+        scale: 1.0,
+        rotX: -Math.PI * 0.5,
+        rotY: 0,
+        rotZ: 0,
+        visible: true,
+        ...cloneStyle(STYLE_PRESETS.black_chrome)
+      }
+    ]
+  },
+  behnam_gold: {
+    name: 'بهنام تاج‌الدینی',
+    presetId: 'luxury_gold',
+    cameraPreset: 'perspective',
+    layers: [
+      {
+        id: 'layer_behnam',
+        type: 'text',
+        text: 'بهنام',
+        fontId: 'lalezar',
+        fontSize: 2.45,
+        lineSpacing: 1.1,
+        align: 'center',
+        posX: -0.1,
+        posY: 0,
+        posZ: -0.82,
+        scale: 1.0,
+        rotX: -Math.PI * 0.5,
+        rotY: 0,
+        rotZ: 0,
+        visible: true,
+        ...cloneStyle(STYLE_PRESETS.luxury_gold)
+      },
+      {
+        id: 'layer_taj',
+        type: 'text',
+        text: 'تاج الدینی',
+        fontId: 'vazirmatn',
+        fontSize: 1.35,
+        lineSpacing: 1.1,
+        align: 'center',
+        posX: 0.25,
+        posY: 0,
+        posZ: 1.05,
+        scale: 1.0,
+        rotX: -Math.PI * 0.5,
+        rotY: 0,
+        rotZ: 0,
+        visible: true,
+        ...cloneStyle(STYLE_PRESETS.luxury_gold)
+      }
+    ]
+  }
+};
+
+export function cloneStyle(preset) {
+  return {
+    frontColor: preset.frontColor,
+    frontAlpha: preset.frontAlpha ?? 1,
+    sideColor: preset.sideColor,
+    sideAlpha: preset.sideAlpha ?? 1,
+    heartColor: preset.heartColor ?? '#ef232a',
+    metalness: preset.metalness,
+    roughness: preset.roughness,
+    frontMetalness: preset.frontMetalness ?? 0.14,
+    frontRoughness: preset.frontRoughness ?? 0.08,
+    clearcoat: preset.clearcoat ?? 1.0,
+    depth: preset.depth,
+    bevelSize: preset.bevelSize,
+    bevelThickness: preset.bevelThickness,
+    outlineEnabled: preset.outlineEnabled ?? false,
+    outlineColor: preset.outlineColor ?? '#e6bd64',
+    outlineSize: preset.outlineSize ?? 0.032,
+    marble: preset.marble ?? false
+  };
+}
